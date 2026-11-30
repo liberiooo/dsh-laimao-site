@@ -1,7 +1,7 @@
 {
   "name": "dsh-laimao-site",
-  "version": "0.2.0",
-  "description": "LiMao AI official site panel for DeepSeek Harness: browse LiMaoTV works and jump into the creation workspace.",
+  "version": "0.2.1",
+  "description": "LiMao AI panel for DeepSeek Harness: browse the LiMaoTV feed and jump into the creation workspace.",
   "homepage": "https://limaoai.tv",
   "repository": {
     "type": "git",

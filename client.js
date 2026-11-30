@@ -18,10 +18,8 @@ window.__ModuleLoader__.load({
 
     const TEXT = {
       zh: {
-        official: '官网',
-        brandSub: '狸猫AI 官网',
         workspace: '进入工作台',
-        eyebrow: '官网内容 · LiMaoTV 实时同步',
+        eyebrow: '狸猫AI · LiMaoTV 实时作品流',
         title: '专业Ai电商视频创作工具',
         desc: '集合全球顶尖模型，为数字化团队打造，从灵感到成片，激发创作无限可能',
         newCanvas: '新建画布',
@@ -33,13 +31,13 @@ window.__ModuleLoader__.load({
           { label: '肖像授权', path: '/portrait' },
         ],
         tvSub: '电商短视频灵感库，看看大家正在拍什么',
-        viewOnSite: '在官网查看',
+        viewOnSite: '查看全部',
         discover: '发现',
-        loading: '正在加载官网内容',
+        loading: '正在加载作品',
         loadingShort: '加载中…',
-        loadError: '暂时无法加载官网内容',
+        loadError: '暂时无法加载作品',
         retry: '重试',
-        openSite: '打开官网',
+        openSite: '打开 limaoai.tv',
         loadMore: '加载更多',
         noMore: '已经到底了',
         close: '关闭',
@@ -55,10 +53,8 @@ window.__ModuleLoader__.load({
         likes: (n) => `${n} 赞`,
       },
       en: {
-        official: 'Official site',
-        brandSub: 'LiMao official site',
         workspace: 'Open workspace',
-        eyebrow: 'Official site · live LiMaoTV feed',
+        eyebrow: 'LiMao · live LiMaoTV feed',
         title: 'Professional AI e-commerce video studio',
         desc: 'Top models in one place, built for digital teams. From an idea to a finished film, create without limits.',
         newCanvas: 'New canvas',
@@ -70,13 +66,13 @@ window.__ModuleLoader__.load({
           { label: 'Portrait license', path: '/portrait' },
         ],
         tvSub: 'Short-form e-commerce inspiration from the LiMao community',
-        viewOnSite: 'View on site',
+        viewOnSite: 'View all',
         discover: 'Discover',
-        loading: 'Loading the official site',
+        loading: 'Loading works',
         loadingShort: 'Loading…',
-        loadError: 'The official site content is unavailable right now',
+        loadError: 'Works are unavailable right now',
         retry: 'Retry',
-        openSite: 'Open site',
+        openSite: 'Open limaoai.tv',
         loadMore: 'Load more',
         noMore: 'No more works',
         close: 'Close',
@@ -169,18 +165,6 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 22px;
 }
-.li-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.li-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.li-brand-mark { width: 28px; height: 28px; display: block; object-fit: contain; }
-.li-brand-name { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
-.li-brand-sub { margin-left: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.li-top-actions { display: flex; align-items: center; gap: 8px; }
 .li-btn {
   display: inline-flex;
   align-items: center;
@@ -238,7 +222,8 @@ window.__ModuleLoader__.load({
   line-height: 1.8;
   color: var(--dsw-alias-label-secondary);
 }
-.li-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.li-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 18px; }
+.li-quick { display: flex; flex-wrap: wrap; gap: 8px; }
 .li-quick-link {
   display: inline-flex;
   align-items: center;
@@ -662,20 +647,11 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'li-page' }, [
           h('style', { key: 'style' }, styles),
           h('div', { className: 'li-inner' }, [
-            h('header', { className: 'li-top', key: 'top' }, [
-              h('div', { className: 'li-brand' }, [
-                h('img', { key: 'mark', className: 'li-brand-mark', src: CAT_MARK, alt: '' }),
-                h('span', { key: 'name', className: 'li-brand-name' }, 'LiMao'),
-                h('span', { key: 'sub', className: 'li-brand-sub' }, L.brandSub),
-              ]),
-              h('div', { className: 'li-top-actions' }, [
-                h('a', {
-                  key: 'site',
-                  className: 'li-btn',
-                  href: SITE,
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                }, L.official),
+            h('section', { className: 'li-hero', key: 'hero' }, [
+              h('p', { key: 'eyebrow', className: 'li-eyebrow' }, L.eyebrow),
+              h('h1', { key: 'title' }, L.title),
+              h('p', { className: 'li-hero-desc', key: 'desc' }, L.desc),
+              h('div', { className: 'li-hero-actions', key: 'actions' }, [
                 h('a', {
                   key: 'workspace',
                   className: 'li-btn li-btn-primary',
@@ -683,21 +659,15 @@ window.__ModuleLoader__.load({
                   target: '_blank',
                   rel: 'noopener noreferrer',
                 }, L.workspace, ICON_ARROW),
+                h('div', { className: 'li-quick', key: 'quick' },
+                  L.quick.map((item) => h('a', {
+                    key: item.path,
+                    className: 'li-quick-link',
+                    href: SITE + item.path,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                  }, item.label, ICON_ARROW))),
               ]),
-            ]),
-
-            h('section', { className: 'li-hero', key: 'hero' }, [
-              h('p', { key: 'eyebrow', className: 'li-eyebrow' }, L.eyebrow),
-              h('h1', { key: 'title' }, L.title),
-              h('p', { className: 'li-hero-desc', key: 'desc' }, L.desc),
-              h('div', { className: 'li-quick', key: 'quick' },
-                L.quick.map((item) => h('a', {
-                  key: item.path,
-                  className: 'li-quick-link',
-                  href: SITE + item.path,
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                }, item.label, ICON_ARROW))),
             ]),
 
             h('section', { className: 'li-shortcuts', key: 'shortcuts' }, [
@@ -908,7 +878,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const Panel = makePanel(ctx);
-        const label = () => (isZh(ctx) ? '狸猫AI 官网' : 'LiMao site');
+        const label = () => (isZh(ctx) ? '狸猫AI' : 'LiMao');
 
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
@@ -939,7 +909,7 @@ window.__ModuleLoader__.load({
                 disposers.push(scope.commandUi.register({
                   name,
                   label: () => name,
-                  description: () => (isZh(ctx) ? '打开狸猫AI 官网面板' : 'Open the LiMao site panel'),
+                  description: () => (isZh(ctx) ? '打开狸猫AI' : 'Open LiMao'),
                   available: () => true,
                   ui: { kind: 'action', run: () => openPanel() },
                 }));
