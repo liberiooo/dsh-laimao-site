@@ -227,14 +227,24 @@ export function apply(ctx) {
   })));
 
   ctx.inject(['tools'], (scope) => scope.effect(() => {
-  const disposeVideo = scope.tools.register({
+  const disposers = [];
+  const register = (definition) => {
+    try {
+      if (scope.tools.get(definition.name)) return;
+      disposers.push(scope.tools.register(definition));
+    } catch (error) {
+      console.warn('dsh-laimao-site tool register failed', error);
+    }
+  };
+  register({
     name: 'limao_generate_video',
     timeoutMs: 11 * 60 * 1000,
-    description: '用狸猫AI生成视频（消耗账号积分）。调用前先和用户确认提示词、比例、时长。需要先在狸猫AI面板连接账号。',
+    description: '用狸猫AI生成视频或图片（消耗账号积分）。type=image 生成图片，默认 video。调用前先和用户确认提示词和比例。需要先在狸猫AI面板连接账号。',
     parameters: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: '视频提示词：主体、场景、风格、镜头运动' },
+        type: { type: 'string', enum: ['video', 'image'], description: '可选：生成类型，默认 video；image 生成图片' },
+        prompt: { type: 'string', description: '提示词：主体、场景、风格、光线/镜头' },
         model: { type: 'string', description: '可选：模型名或 slug，默认使用模型目录第一个视频模型' },
         ratio: { type: 'string', description: '可选：画面比例，如 9:16、16:9' },
         resolution: { type: 'string', description: '可选：分辨率，如 480p、720p' },
@@ -261,10 +271,13 @@ export function apply(ctx) {
       },
     },
     async execute(args, exec) {
+      if (args && args.type === 'image') {
+        return generateImage(ctx, args, exec && exec.signal);
+      }
       return generateVideo(ctx, args, exec && exec.signal);
     },
   });
-  const disposeImage = scope.tools.register({
+  register({
     name: 'limao_generate_image',
     timeoutMs: 7 * 60 * 1000,
     description: '用狸猫AI生成图片（消耗账号积分）。调用前先和用户确认提示词、比例。需要先在狸猫AI面板连接账号。',
@@ -300,6 +313,6 @@ export function apply(ctx) {
       return generateImage(ctx, args, exec && exec.signal);
     },
   });
-  return () => { disposeVideo(); disposeImage(); };
+  return () => { for (const dispose of disposers) dispose(); };
 }));
 }
