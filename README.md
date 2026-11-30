@@ -9,6 +9,11 @@ DeepSeek Harness 面板插件：把 **狸猫AI 官网（<https://limaoai.tv>）*
 
 数据只读、不登录、不写入；不展示接口返回中的手机号等个人字段，仅使用作品标题、作者昵称、封面、视频地址与点赞数。
 
+## 使用
+
+- **页面**：侧边栏猫头图标「狸猫AI 官网」，打开官网内容面板。
+- **对话框内**：在任意会话输入 `/狸猫AI` 或 `/limaoAi`，直接打开官网内容面板（客户端命令，不经过模型；中文命令名不会进入 Host 的 ASCII 命令解析）。
+
 ## 安装
 
 在 Harness 中使用 Plugin Manager 安装本目录：
@@ -22,9 +27,9 @@ target: <本目录绝对路径>
 
 ## 发布到插件市场
 
-1. 把 `package.json` 的 `license` 改成市场要求的许可证（当前为 `UNLICENSED`）。
-2. 确认包名可用（当前 `dsh-laimao-site`），`pnpm pack` 检查 `files` 产物。
-3. 发布到市场源后，用户通过市场安装即可；安装逻辑与本地目录一致。
+本包已按 **Apache-2.0** 发布，GitHub 仓库为 <https://github.com/liberiooo/dsh-laimao-site>，npm 包为 `dsh-laimao-site`。
+
+收录到 dsh-market 的步骤写在 [PUBLISH.md](PUBLISH.md)：仓库满 1 天后向 awesome-dsh-plugin 提 PR。
 
 ## 数据接口
 

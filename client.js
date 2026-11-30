@@ -921,6 +921,37 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: PANEL_ID,
         }, Panel));
+
+        const openPanel = () => {
+          const layout = ctx.get('layout');
+          if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(PANEL_ID);
+        };
+
+        // Client-owned slash commands: `/狸猫AI` and `/limaoAi` both open the panel.
+        // The host command registry only accepts lowercase ASCII names, but client
+        // contributions match any typed token, so the Chinese spelling works.
+        const COMMAND_NAMES = ['狸猫AI', 'limaoAi'];
+        ctx.inject(['commandUi'], (scope) => {
+          scope.effect(() => {
+            const disposers = [];
+            for (const name of COMMAND_NAMES) {
+              try {
+                disposers.push(scope.commandUi.register({
+                  name,
+                  label: () => name,
+                  description: () => (isZh(ctx) ? '打开狸猫AI 官网面板' : 'Open the LiMao site panel'),
+                  available: () => true,
+                  ui: { kind: 'action', run: () => openPanel() },
+                }));
+              } catch (error) {
+                console.warn(`dsh-laimao-site: /${name} already registered`, error);
+              }
+            }
+            return () => {
+              for (const dispose of disposers) dispose();
+            };
+          });
+        });
       },
     };
   },
