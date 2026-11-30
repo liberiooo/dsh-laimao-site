@@ -1,0 +1,4 @@
+- insert:
+    - id: limao-site
+      name: dsh-laimao-site
+      config: {}
