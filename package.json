@@ -1,7 +1,7 @@
 {
   "name": "dsh-laimao-site",
-  "version": "0.7.2",
-  "description": "LiMao AI panel for DeepSeek Harness: account login and AI image/video generation tools.",
+  "version": "0.7.3",
+  "description": "LiMao AI in the sidebar: sign in to generate images and videos with reference images, first/last frames, and common editing tools.",
   "homepage": "https://limaoai.tv",
   "repository": {
     "type": "git",
