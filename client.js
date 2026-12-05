@@ -2321,6 +2321,7 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
+    const PLUGIN_VERSION = '0.7.2';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
@@ -2467,6 +2468,16 @@ var qrcode = function() {
       const number = Number(value) || 0;
       if (number >= 10000) return `${(number / 10000).toFixed(1).replace(/\.0$/, '')}万`;
       return String(number);
+    }
+
+    function isNewerVersion(latest, current) {
+      const left = String(latest || '').split('.').map((part) => parseInt(part, 10) || 0);
+      const right = String(current || '').split('.').map((part) => parseInt(part, 10) || 0);
+      for (let index = 0; index < 3; index += 1) {
+        if ((left[index] || 0) > (right[index] || 0)) return true;
+        if ((left[index] || 0) < (right[index] || 0)) return false;
+      }
+      return false;
     }
 
     function readCachedAccount() {
@@ -2685,6 +2696,18 @@ var qrcode = function() {
 .li-site-entry-title { font-size: 15px; font-weight: 650; }
 .li-site-entry-desc { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 .li-site-entry-arrow { position: absolute; top: 18px; right: 16px; color: var(--dsw-alias-label-secondary); }
+.li-update-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+}
+.li-update-text { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--dsw-alias-label-primary); }
+.li-update-how { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .li-tools-page { display: flex; flex-direction: column; gap: 18px; }
 .li-agent-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .li-agent-tool {
@@ -3128,15 +3151,33 @@ var qrcode = function() {
     const AGENT_TOOLS = [
       {
         name: 'limao_generate_image',
-        desc: '从提示词生成图片，返回图片 URL 和 taskId。',
-        params: 'prompt（必填）、model、ratio、resolution',
-        example: '生成一只白色萨摩耶幼犬，1:1，2k',
+        desc: '从提示词生成图片，支持参考图，返回 URL 和 taskId。',
+        params: 'prompt（必填）、model、ratio、resolution、refs、source',
+        example: '生成一只白色萨摩耶幼犬，参考这张图，1:1，2k',
       },
       {
         name: 'limao_generate_video',
-        desc: '从提示词生成视频；传 type=image 也能出图。',
-        params: 'prompt（必填）、type、model、ratio、resolution、duration',
-        example: '生成一条 5 秒的防晒霜广告视频',
+        desc: '从提示词生成视频，支持参考图、首尾帧和音频；type=image 也能出图。',
+        params: 'prompt、type、model、ratio、resolution、duration、refs、firstFrame、lastFrame、audio、source',
+        example: '用首帧这张图生成 5 秒视频',
+      },
+      {
+        name: 'limao_history',
+        desc: '查看图片/视频生成历史。',
+        params: 'type（image/video）、page、limit、source',
+        example: '看看我最近的图片生成记录',
+      },
+      {
+        name: 'limao_edit',
+        desc: '图片/视频编辑：画质增强、擦字幕、去水印、画面裁剪。',
+        params: 'action、asset、assetType、prompt、config、inputDuration',
+        example: '把这张图做画质增强',
+      },
+      {
+        name: 'limao_image_style',
+        desc: '图片商业工具：穿搭、改款、商品使用、换脸、人脸融合、人物入景。',
+        params: 'action、refs、prompt、model、ratio、resolution',
+        example: '给这张模特图换一套衣服',
       },
     ];
 
@@ -3187,7 +3228,9 @@ var qrcode = function() {
         const [playing, setPlaying] = useState(null);
         const [reloadKey, setReloadKey] = useState(0);
         const [account, setAccount] = useState(() => readCachedAccount());
-        const [connected, setConnected] = useState(false);
+        const [connected, setConnected] = useState(() => Boolean(readCachedAccount()));
+        const [latestVersion, setLatestVersion] = useState('');
+        const [updateDismissed, setUpdateDismissed] = useState(false);
         const [loginOpen, setLoginOpen] = useState(false);
         const [loginTab, setLoginTab] = useState('sms');
         const [loginError, setLoginError] = useState('');
@@ -3306,14 +3349,50 @@ var qrcode = function() {
         };
 
         useEffect(() => {
-          const creds = credentialApi();
-          if (!creds) return undefined;
           let active = true;
-          creds.describe([CRED_REF]).then((result) => {
-            if (!active) return;
-            const info = result && result[CRED_REF];
-            setConnected(Boolean(info && info.configured));
-          }).catch(() => {});
+          let retry = 0;
+          let timer = 0;
+          const restore = () => {
+            const creds = credentialApi();
+            if (!creds) return;
+            creds.describe([CRED_REF]).then((result) => {
+              if (!active) return;
+              const info = result && result[CRED_REF];
+              if (info && typeof info.configured === 'boolean') {
+                if (info.configured) {
+                  setConnected(true);
+                } else if (!readCachedAccount()) {
+                  setConnected(false);
+                }
+                return;
+              }
+              if (retry < 3) {
+                retry += 1;
+                timer = setTimeout(restore, 800);
+              }
+            }).catch(() => {
+              if (!active) return;
+              if (retry < 3) {
+                retry += 1;
+                timer = setTimeout(restore, 800);
+              }
+            });
+          };
+          restore();
+          return () => {
+            active = false;
+            clearTimeout(timer);
+          };
+        }, []);
+
+        useEffect(() => {
+          let active = true;
+          fetch('https://registry.npmjs.org/dsh-laimao-site/latest', { headers: { Accept: 'application/json' } })
+            .then((response) => response.json())
+            .then((data) => {
+              if (active && data && data.version) setLatestVersion(String(data.version));
+            })
+            .catch(() => {});
           return () => { active = false; };
         }, []);
 
@@ -3716,7 +3795,37 @@ var qrcode = function() {
             ]))),
         ]);
 
+        const updateBanner = latestVersion && isNewerVersion(latestVersion, PLUGIN_VERSION) && !updateDismissed
+          ? h('div', { className: 'li-update-banner', key: 'update' }, [
+              h('div', { className: 'li-update-text', key: 'text' }, [
+                h('strong', { key: 'version' }, `发现新版本 ${latestVersion}`),
+                h('span', { key: 'current' }, `（当前 ${PLUGIN_VERSION}）`),
+                h('span', { key: 'how', className: 'li-update-how' }, '更新：插件 → 已安装 → dsh-laimao-site → 版本'),
+              ]),
+              h('button', {
+                key: 'go',
+                type: 'button',
+                className: 'li-btn li-btn-primary',
+                onClick: () => {
+                  try {
+                    const layout = ctx.get('layout');
+                    if (layout && typeof layout.selectPanel === 'function') layout.selectPanel('plugins');
+                  } catch (error) {
+                    /* banner hint covers the manual path */
+                  }
+                },
+              }, '去更新'),
+              h('button', {
+                key: 'dismiss',
+                type: 'button',
+                className: 'li-account-link',
+                onClick: () => setUpdateDismissed(true),
+              }, '忽略'),
+            ])
+          : null;
+
         const toolsView = h('div', { className: 'li-tools-page' }, [
+          updateBanner,
           accountStrip,
           h('section', { className: 'li-section', key: 'site' }, [
             h('button', {
