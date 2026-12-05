@@ -2325,6 +2325,8 @@ var qrcode = function() {
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
     const CRED_REF = 'LIMAO_USER_TOKEN';
+    const REGISTER_SOURCE = 'dsh';
+    const WEB_REGISTER_SOURCE = 'dsh_web';
     const PROFILE_KEY = 'limao_profile';
     const PHONE_RE = /^1[3-9]\d{9}$/;
     const PANEL_ID = 'limao-site';
@@ -3453,7 +3455,7 @@ var qrcode = function() {
           setLoginError('');
           setSmsSubmitting(true);
           try {
-            const data = await postJson(`${API}/sms-login`, { phone: smsPhone, code: smsCode });
+            const data = await postJson(`${API}/sms-login`, { phone: smsPhone, code: smsCode, source: REGISTER_SOURCE });
             await finishLogin(data.token, accountOf(data));
           } catch (error) {
             setLoginError(error.message || '登录失败');
@@ -3783,16 +3785,20 @@ var qrcode = function() {
           loginTab === 'sms' ? smsView : loginTab === 'password' ? passwordView : tokenView,
         ])) : null;
 
+        // 跳转官网时带上来源，站内注册（短信验证码首次登录）时上报
+        const withRegisterSource = (url) => `${url}${url.includes('?') ? '&' : '?'}from=${WEB_REGISTER_SOURCE}`;
+
         const openSite = () => {
+          const url = withRegisterSource(SITE);
           try {
-            ctx.sidebarRight.openTab('browser', { params: { url: SITE } });
+            ctx.sidebarRight.openTab('browser', { params: { url } });
           } catch (error) {
-            window.open(SITE, '_blank', 'noopener,noreferrer');
+            window.open(url, '_blank', 'noopener,noreferrer');
           }
         };
 
         const openFeature = (path) => {
-          const url = SITE + path;
+          const url = withRegisterSource(SITE + path);
           try {
             ctx.sidebarRight.openTab('browser', { params: { url } });
           } catch (error) {

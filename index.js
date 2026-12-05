@@ -18,7 +18,7 @@ const SKILL_CONTENT = `# 狸猫AI · LiMaoTV
   - \`data.list[]\` 里有 \`title\`、\`author\`、\`categoryNames\`、\`videos.coverUrl\`、\`videos.items[0]\`、\`likes\`；
   - 分页用 \`page\` / \`limit\`，\`totalCount\` 是总数。
 
-输出：按分类给 5 条「标题 — @作者 · 分类」；不要输出接口里的手机号或 \`uploaderInfo\`；想看完整作品流，提示用户输入 \`/狸猫AI\` 或 \`/limaoAi\`，或访问 https://limaoai.tv。
+输出：按分类给 5 条「标题 — @作者 · 分类」；不要输出接口里的手机号或 \`uploaderInfo\`；想看完整作品流，提示用户输入 \`/狸猫AI\` 或 \`/limaoAi\`，或访问 https://limaoai.tv?from=dsh_web。
 
 ## 生成图片 / 视频
 
