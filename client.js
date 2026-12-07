@@ -3162,6 +3162,12 @@ var qrcode = function() {
         example: '用首帧这张图生成 5 秒视频',
       },
       {
+        name: 'limao_models',
+        desc: '查看图片/视频模型及可用参数。',
+        params: 'type（image/video）',
+        example: '看看图片模型和比例',
+      },
+      {
         name: 'limao_history',
         desc: '查看图片/视频生成历史。',
         params: 'type（image/video）、page、limit、source',

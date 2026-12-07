@@ -23,6 +23,20 @@ const SKILL_CONTENT = `# 狸猫AI · LiMaoTV
 
 输出：按分类给 5 条「标题 — @作者 · 分类」；不要输出接口里的手机号或 \`uploaderInfo\`；想看完整作品流，提示用户输入 \`/狸猫AI\` 或 \`/limaoAi\`，或访问 https://limaoai.tv?from=dsh_web。
 
+## 生成前先让用户选模型和参数
+
+生成图片/视频前，必须：
+
+1. 调用 \`limao_models\` 获取该类型的模型目录；
+2. 用 \`ask_user_question\`（或编号列表）让用户选择：
+   - 模型（给出 2-4 个推荐，说明差异）
+   - 画面比例
+   - 分辨率
+   - 视频的时长
+3. 用户确认后，再调用 \`limao_generate_image\` / \`limao_generate_video\`，把选择传进去。
+
+不要直接使用默认模型或默认参数。用户明确说「随便/默认」时，可以用默认值，但要先把默认值告诉用户。
+
 ## 生成图片 / 视频
 
 用户要生成时，先确认提示词和比例，再调用对应工具（会消耗账号积分）：
@@ -425,6 +439,31 @@ async function imageStyle(ctx, args, signal) {
   return pollTask(token, created && created.taskId, '图片工具', signal);
 }
 
+async function listModels(ctx, args, signal) {
+  const type = args && args.type === 'video' ? 'video' : 'image';
+  const data = await fetchJson(`${API}/models?type=${type}`, { signal });
+  const models = (Array.isArray(data) ? data : []).map((item) => {
+    const extend = item.extend || {};
+    return {
+      id: String(item.id),
+      name: item.modelName || '',
+      slug: item.modelSlug || '',
+      type: item.modelType || type,
+      defaultRatio: extend.default_ratio || '',
+      defaultResolution: extend.default_resolution || '',
+      defaultDuration: extend.default_duration != null ? Number(extend.default_duration) : null,
+      ratios: Array.isArray(extend.ratio) ? extend.ratio : [],
+      resolutions: Array.isArray(extend.resolution) ? extend.resolution : [],
+      durations: Array.isArray(extend.duration) && extend.duration.length === 2
+        ? { min: Number(extend.duration[0]), max: Number(extend.duration[1]) }
+        : null,
+      quality: Array.isArray(extend.quality) ? extend.quality : [],
+      costTime: extend.costTime || '',
+    };
+  });
+  return { type, models };
+}
+
 export function apply(ctx) {
   ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
     name: 'limao-ai',
@@ -448,7 +487,7 @@ export function apply(ctx) {
   register({
     name: 'limao_generate_video',
     timeoutMs: 11 * 60 * 1000,
-    description: '用狸猫AI生成视频或图片（消耗账号积分）。type=image 生成图片，默认 video。调用前先和用户确认提示词和比例。需要先在狸猫AI面板连接账号。',
+    description: '用狸猫AI生成视频或图片（消耗账号积分）。调用前必须先调用 limao_models，让用户选择模型、比例、分辨率和时长；不要直接使用默认模型。需要先在面板连接账号。',
     parameters: {
       type: 'object',
       properties: {
@@ -494,7 +533,7 @@ export function apply(ctx) {
   register({
     name: 'limao_generate_image',
     timeoutMs: 7 * 60 * 1000,
-    description: '用狸猫AI生成图片（消耗账号积分）。调用前先和用户确认提示词、比例。需要先在狸猫AI面板连接账号。',
+    description: '用狸猫AI生成图片（消耗账号积分）。调用前必须先调用 limao_models，让用户选择模型、比例、分辨率；不要直接使用默认模型。需要先在面板连接账号。',
     parameters: {
       type: 'object',
       properties: {
@@ -636,6 +675,57 @@ export function apply(ctx) {
       render(args, value) { return [{ type: 'text', text: value.text || `图片工具完成：${value.url}` }]; },
     },
     async execute(args, exec) { return imageStyle(ctx, args, exec && exec.signal); },
+  });
+
+  register({
+    name: 'limao_models',
+    timeoutMs: 30000,
+    description: '查看狸猫AI图片/视频模型及可用参数（比例、分辨率、时长）。生成前先用它让用户选择模型和参数。',
+    parameters: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['image', 'video'], description: '图片或视频模型，默认 image' },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          type: { type: 'string' },
+          models: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                name: { type: 'string' },
+                slug: { type: 'string' },
+                type: { type: 'string' },
+                defaultRatio: { type: 'string' },
+                defaultResolution: { type: 'string' },
+                defaultDuration: { type: ['number', 'null'] },
+                ratios: { type: 'array', items: { type: 'string' } },
+                resolutions: { type: 'array', items: { type: 'string' } },
+                durations: { type: ['object', 'null'], additionalProperties: true },
+                quality: { type: 'array', items: { type: 'string' } },
+                costTime: { type: 'string' },
+              },
+              additionalProperties: true,
+            },
+          },
+        },
+        required: ['type', 'models'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        const names = (value.models || []).map((m) => m.name).filter(Boolean).join('、');
+        return [{ type: 'text', text: `${value.type === 'video' ? '视频' : '图片'}模型：${names}` }];
+      },
+    },
+    async execute(args, exec) {
+      return listModels(ctx, args, exec && exec.signal);
+    },
   });
 
   return () => { for (const dispose of disposers) dispose(); };
