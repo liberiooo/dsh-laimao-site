@@ -17,6 +17,11 @@ DeepSeek Harness 插件：把 **狸猫AI（<https://limaoai.tv>）** 的账号�
 - `limao_generate_video`：`prompt`、`type`（video/image）、`model`、`ratio`、`resolution`、`duration`、`refs`、`firstFrame`、`lastFrame`、`audio`、`source`
 - 参考素材支持本机路径或 http(s) URL；本地文件会自动上传到狸猫素材库（`/app/assets/upload`）后提交
 
+### 账号与模型
+
+- `limao_account`：昵称与积分余额
+- `limao_models`：图片/视频模型及可用比例、分辨率、时长
+
 ### 历史
 
 - `limao_history`：`type`（image/video）、`page`、`limit`、`source`

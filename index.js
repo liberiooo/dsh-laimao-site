@@ -288,6 +288,8 @@ async function generateImage(ctx, args, signal) {
       ratio,
       resolution,
       refs,
+      count: Math.max(1, Number((args && args.count) || 1)),
+      ...(args && args.quality ? { quality: String(args.quality) } : {}),
       canvasId: '',
       subId: '',
       teamId: '',
@@ -476,7 +478,7 @@ async function accountInfo(ctx, args, signal) {
   const token = hit.value;
   const profile = await fetchJson(`${API}/user/profile`, { token, signal });
   return {
-    name: String((profile && profile.name) || ''),
+    name: String((profile && (profile.nickname || profile.nickName || profile.name || profile.username || profile.wechatNickname)) || ''),
     points: profile && profile.points != null ? Number(profile.points) : 0,
   };
 }
@@ -560,6 +562,8 @@ export function apply(ctx) {
         resolution: { type: 'string', description: '可选：分辨率，如 1k、2k' },
         refs: { type: 'array', items: { type: 'string' }, description: '可选：参考图，本机路径或 http(s) URL；本地文件会自动上传' },
         source: { type: 'string', description: '可选：来源标识（模板/工具），普通生成不用传' },
+        count: { type: 'number', description: '可选：生成数量，默认 1' },
+        quality: { type: 'string', description: '可选：质量档位，模型支持时使用' },
       },
       required: ['prompt'],
       additionalProperties: false,
