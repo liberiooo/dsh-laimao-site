@@ -1,6 +1,6 @@
 {
   "name": "dsh-laimao-site",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "description": "LiMao AI in the sidebar: sign in to generate images and videos with reference images, first/last frames, and common editing tools.",
   "homepage": "https://limaoai.tv",
   "repository": {
@@ -43,5 +43,8 @@
       "platform": "web",
       "immediately": true
     }
+  },
+  "scripts": {
+    "prepack": "node scripts/sync-version.mjs"
   }
 }
