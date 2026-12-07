@@ -2321,7 +2321,7 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
-    const PLUGIN_VERSION = '0.7.7';
+    const PLUGIN_VERSION = '0.7.8';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
@@ -2642,7 +2642,7 @@ var qrcode = function() {
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 .li-quick-link:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
-.li-tool-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.li-tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .li-tool-card {
   position: relative;
   display: flex;
@@ -3136,16 +3136,10 @@ var qrcode = function() {
       h('rect', { key: 'c', x: 3, y: 14, width: 7, height: 7, rx: 1.5 }),
       h('rect', { key: 'd', x: 14, y: 14, width: 7, height: 7, rx: 1.5 }),
     ]);
-    const ICON_COPY = h('svg', { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }, [
-      h('rect', { key: 'r', x: 9, y: 9, width: 11, height: 11, rx: 2 }),
-      h('path', { key: 'p', d: 'M5 15V5a2 2 0 0 1 2-2h10' }),
-    ]);
-
     const TOOLS = [
       { key: 'image', title: 'AI 图片', desc: '商品图、海报、模特图', path: '/creation/ai-image', tone: 'blue', icon: ICON_IMAGE },
       { key: 'video', title: 'AI 视频', desc: '提示词 / 素材生成短视频', path: '/creation/ai-video', tone: 'pink', icon: ICON_VIDEO },
       { key: 'canvas', title: '无限画布', desc: '多节点编排与协作', path: '/creation/recent', tone: 'violet', icon: ICON_CANVAS },
-      { key: 'replica', title: '复刻', desc: '复刻爆款视频', path: '/replica', tone: 'amber', icon: ICON_COPY },
     ];
 
     const AGENT_TOOLS = [
