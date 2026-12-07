@@ -2512,7 +2512,7 @@ var qrcode = function() {
 
     async function readProfile(token) {
       try {
-        const response = await fetch(`${API}/profile`, {
+        const response = await fetch(`${API}/user/profile`, {
           headers: { Accept: 'application/json', Authorization: token },
         });
         const payload = await response.json();
@@ -3160,6 +3160,12 @@ var qrcode = function() {
         desc: '从提示词生成视频，支持参考图、首尾帧和音频；type=image 也能出图。',
         params: 'prompt、type、model、ratio、resolution、duration、refs、firstFrame、lastFrame、audio、source',
         example: '用首帧这张图生成 5 秒视频',
+      },
+      {
+        name: 'limao_account',
+        desc: '查询账号昵称和积分余额。',
+        params: '无',
+        example: '我还有多少积分',
       },
       {
         name: 'limao_models',

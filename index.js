@@ -51,6 +51,10 @@ const SKILL_CONTENT = `# 狸猫AI · LiMaoTV
 
 参数从公开模型目录 \`GET https://api.limaoai.tv/api/app/models?type=image|video\` 的 \`extend\` 里取，不要编造；工具返回 URL 和 taskId，失败按原因处理（未登录 / 积分不足 / 超时）。
 
+## 账号
+
+\`limao_account\`：查询昵称和积分余额。
+
 ## 历史
 
 \`limao_history\`：\`type\`（image/video）、\`page\`、\`limit\`、\`source\`，返回生成任务列表。
@@ -464,6 +468,19 @@ async function listModels(ctx, args, signal) {
   return { type, models };
 }
 
+async function accountInfo(ctx, args, signal) {
+  const credentials = ctx.get('credentials');
+  if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+  const hit = await credentials.resolve(CRED_REF);
+  if (!hit || !hit.value) throw new Error('请先在狸猫AI面板点击「连接狸猫AI」登录');
+  const token = hit.value;
+  const profile = await fetchJson(`${API}/user/profile`, { token, signal });
+  return {
+    name: String((profile && profile.name) || ''),
+    points: profile && profile.points != null ? Number(profile.points) : 0,
+  };
+}
+
 export function apply(ctx) {
   ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
     name: 'limao-ai',
@@ -725,6 +742,27 @@ export function apply(ctx) {
     },
     async execute(args, exec) {
       return listModels(ctx, args, exec && exec.signal);
+    },
+  });
+
+  register({
+    name: 'limao_account',
+    timeoutMs: 30000,
+    description: '查询狸猫AI账号昵称和积分余额。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: {
+        type: 'object',
+        properties: { name: { type: 'string' }, points: { type: 'number' } },
+        required: ['name', 'points'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: `${value.name ? value.name + ' · ' : ''}积分：${value.points}` }];
+      },
+    },
+    async execute(args, exec) {
+      return accountInfo(ctx, args, exec && exec.signal);
     },
   });
 
