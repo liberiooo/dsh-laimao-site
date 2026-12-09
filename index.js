@@ -251,7 +251,13 @@ async function generateVideo(ctx, args, signal) {
       throw new Error(task.error || '生成失败');
     }
   }
-  throw new Error('生成超时（10 分钟），请稍后在站内查看任务');
+  return {
+    status: 'running',
+    taskId,
+    url: '',
+    model: model.modelName,
+    text: `任务已提交（taskId：${taskId}），仍在生成。请勿重复提交；用 limao_task 查询进度。`,
+  };
 }
 
 async function generateImage(ctx, args, signal) {
@@ -324,7 +330,13 @@ async function generateImage(ctx, args, signal) {
       throw new Error(task.error || '生成失败');
     }
   }
-  throw new Error('生成超时（6 分钟），请稍后在站内查看任务');
+  return {
+    status: 'running',
+    taskId,
+    url: '',
+    model: model.modelName,
+    text: `图片任务已提交（taskId：${taskId}），仍在生成。请勿重复提交；用 limao_task 查询进度。`,
+  };
 }
 
 async function history(ctx, args, signal) {
@@ -582,7 +594,8 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 1. 先调用 \`limao_models\`（type=video），让用户选择模型、比例、分辨率、时长。
 2. 调用 \`limao_generate_video\`：prompt、model、ratio、resolution、duration、refs、referenceVideo、firstFrame、lastFrame、audio。
 3. referenceVideo 用于参考原视频的镜头/动作/口型/音频；参考图用于人物/场景/商品。
-4. 生成前告诉用户会消耗积分。`,
+4. 生成前告诉用户会消耗积分。
+5. 如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询，直到 succeeded/failed。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -616,7 +629,8 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 生成前提醒会消耗积分。
 
 ## 5. 验收
-检查画幅、分辨率、时长、音轨、口型；缺音轨时可合并原音频。`,
+检查画幅、分辨率、时长、音轨、口型；缺音轨时可合并原音频。
+如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -718,6 +732,37 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
       return generateImage(ctx, args, exec && exec.signal);
     },
   });
+  register({
+    name: 'limao_task',
+    timeoutMs: 30000,
+    description: '查询狸猫AI生成任务状态；生成超时或返回 running 时用它轮询，不要重复提交。',
+    parameters: {
+      type: 'object',
+      properties: { taskId: { type: 'string', description: '生成任务ID' } },
+      required: ['taskId'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: { status: { type: 'string' }, url: { type: 'string' }, error: { type: 'string' } },
+        required: ['status', 'url'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: `任务 ${args.taskId}：${value.status}${value.url ? `\n${value.url}` : ''}${value.error ? `\n${value.error}` : ''}` }];
+      },
+    },
+    async execute(args, exec) {
+      const credentials = ctx.get('credentials');
+      if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+      const hit = await credentials.resolve(CRED_REF);
+      if (!hit || !hit.value) throw new Error('请先在面板连接账号');
+      const task = await fetchJson(`${API}/tasks/${encodeURIComponent(String(args.taskId))}`, { token: hit.value, signal: exec && exec.signal });
+      return { status: String((task && task.status) || ''), url: String((task && (task.assetUrl || task.resultUrl)) || ''), error: String((task && task.error) || '') };
+    },
+  });
+
   register({
     name: 'limao_history',
     timeoutMs: 60 * 1000,

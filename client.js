@@ -2321,7 +2321,7 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
-    const PLUGIN_VERSION = '0.7.13';
+    const PLUGIN_VERSION = '0.7.14';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
@@ -3172,6 +3172,12 @@ var qrcode = function() {
         desc: '抽取视频关键帧，用于爆款复刻拆解。',
         params: 'video（路径/URL）、count、times',
         example: '把这个爆款视频拆成关键帧',
+      },
+      {
+        name: 'limao_task',
+        desc: '查询生成任务状态；超时/生成中不要重复提交。',
+        params: 'taskId',
+        example: '查一下这个任务好了没',
       },
       {
         name: 'limao_history',
