@@ -2321,7 +2321,7 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
-    const PLUGIN_VERSION = '0.7.12';
+    const PLUGIN_VERSION = '0.7.13';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;

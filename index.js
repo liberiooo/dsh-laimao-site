@@ -511,6 +511,17 @@ async function videoFrames(ctx, args, signal) {
   } catch (error) {
     info = null;
   }
+  const streams = info && Array.isArray(info.streams) ? info.streams : [];
+  const videoStream = streams.find((stream) => stream && stream.codec_type === 'video');
+  const hasAudio = streams.some((stream) => stream && stream.codec_type === 'audio');
+  const rate = (value) => {
+    if (!value) return 0;
+    const [num, den] = String(value).split('/');
+    return den ? Number(num) / Number(den) : Number(value);
+  };
+  const width = Number((videoStream && videoStream.width) || 0);
+  const height = Number((videoStream && videoStream.height) || 0);
+  const fps = Math.round(rate(videoStream && (videoStream.avg_frame_rate || videoStream.r_frame_rate)) * 100) / 100;
   const duration = Number((info && info.format && info.format.duration) || (uploaded && uploaded.duration) || 0);
   const count = Math.min(12, Math.max(1, Number((args && args.count) || 5)));
   let times = Array.isArray(args && args.times) && args.times.length
@@ -527,7 +538,7 @@ async function videoFrames(ctx, args, signal) {
     time: Number(time.toFixed(2)),
     url: `${videoUrl}${sep}x-tos-process=video/snapshot,t_${Math.round(time * 1000)},f_jpg`,
   }));
-  return { videoUrl, duration, frames };
+  return { videoUrl, duration, width, height, fps, hasAudio, frames };
 }
 
 export function apply(ctx) {
@@ -578,15 +589,34 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 
   ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
     name: 'limao-replica',
-    description: '爆款视频复刻：理解视频、列出可替换变量，用户决策后用参考视频生成新视频。',
+    description: '爆款视频复刻：理解视频变量，用户决策后用参考视频生成新视频，支持换音色和输出分辨率/大小。',
     content: `# 爆款复刻
 
-1. 理解：调用 \`limao_video_frames\`，拿到画幅、帧率、时长、是否有音轨和关键帧；逐帧分析场景、人物、服装、商品、动作、口播、镜头、光线/风格。
-2. 变量表：把每一项列给用户，选择 保留 / 替换 / 不关心。
-3. 用户全部保留 → 直接停止，不生成、不消耗积分。
-4. 生成：\`limao_generate_video\`，referenceVideo=原视频，refs=替换图（人物/场景/商品），ratio=原画幅或新比例，duration=原时长或新时长；要换语音时传 audio；prompt 明确“保留哪些、替换哪些”。
-5. 验收：检查画幅、时长、音轨、口型；缺音轨时可合并原音频。
-6. 不依赖后端 media-shot / hot-replica 模板。`,
+## 1. 理解
+调用 \`limao_video_frames\`：拿到画幅、帧率、时长、是否有音轨和关键帧；逐帧分析场景、人物、服装、商品、动作、口播、镜头、光线/风格。
+
+## 2. 变量与决策
+把变量列给用户，每项选择 保留 / 替换 / 不关心：
+- 画面：画幅、分辨率、帧率、时长、镜头、景别、光线/风格
+- 内容：人物、服装、商品、背景、道具、动作、表情
+- 声音：口播/音色、文案、音乐
+
+全部保留 → 直接停止，不生成、不消耗积分。
+
+## 3. 输出设置
+生成前让用户选择：模型、分辨率、比例/大小、时长；要换音色时让用户上传音频文件。
+
+## 4. 生成
+\`limao_generate_video\`：
+- referenceVideo = 原视频（保留镜头/动作/口型）
+- refs = 替换图（人物/场景/商品）
+- audio = 用户上传的新音频（替换音色时）
+- model / ratio / resolution / duration = 用户选择
+- prompt 明确“保留哪些、替换哪些”
+生成前提醒会消耗积分。
+
+## 5. 验收
+检查画幅、分辨率、时长、音轨、口型；缺音轨时可合并原音频。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -889,6 +919,10 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
         properties: {
           videoUrl: { type: 'string' },
           duration: { type: 'number' },
+          width: { type: 'number' },
+          height: { type: 'number' },
+          fps: { type: 'number' },
+          hasAudio: { type: 'boolean' },
           frames: {
             type: 'array',
             items: {
@@ -899,12 +933,13 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
             },
           },
         },
-        required: ['videoUrl', 'duration', 'frames'],
+        required: ['videoUrl', 'duration', 'width', 'height', 'fps', 'hasAudio', 'frames'],
         additionalProperties: false,
       },
       render(args, value) {
         const lines = value.frames.map((frame, index) => `${index + 1}. ${frame.time}s ${frame.url}`).join('\n');
-        return [{ type: 'text', text: `视频 ${value.duration ? value.duration.toFixed(1) + 's' : ''}，关键帧：\n${lines}` }];
+        const meta = `${value.width || '?'}×${value.height || '?'} · ${value.fps || '?'}fps · ${value.duration ? value.duration.toFixed(1) + 's' : '?'} · ${value.hasAudio ? '有音轨' : '无音轨'}`;
+        return [{ type: 'text', text: `视频 ${meta}，关键帧：\n${lines}` }];
       },
     },
     async execute(args, exec) {
