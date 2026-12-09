@@ -141,6 +141,9 @@ async function buildRefs(token, args, kind, signal) {
   if (Array.isArray(source.audio)) {
     source.audio.forEach((entry, index) => entries.push({ value: entry, type: 'audio', shortName: `声音${index + 1}` }));
   }
+  if (source.referenceVideo) {
+    entries.push({ value: source.referenceVideo, type: 'video', shortName: '参考视频' });
+  }
   const refs = [];
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
@@ -215,7 +218,7 @@ async function generateVideo(ctx, args, signal) {
       ratio,
       resolution,
       duration,
-      generateAudio: 0,
+      generateAudio: (args && (args.referenceVideo || (Array.isArray(args.audio) && args.audio.length))) ? 1 : 0,
       refs,
       canvasId: '',
       subId: '',
@@ -483,12 +486,259 @@ async function accountInfo(ctx, args, signal) {
   };
 }
 
+async function videoFrames(ctx, args, signal) {
+  const credentials = ctx.get('credentials');
+  if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+  const hit = await credentials.resolve(CRED_REF);
+  if (!hit || !hit.value) throw new Error('请先在狸猫AI面板点击「连接狸猫AI」登录');
+  const token = hit.value;
+
+  const input = String((args && args.video) || '').trim();
+  if (!input) throw new Error('请提供视频：本机路径或 http(s) URL');
+  let videoUrl = input;
+  let uploaded = null;
+  if (!/^https?:\/\//i.test(input)) {
+    uploaded = await uploadAsset(token, input, signal);
+    videoUrl = uploaded.fileUrl || uploaded.url || '';
+  }
+  if (!videoUrl) throw new Error('视频上传失败：没有返回地址');
+
+  const sep = videoUrl.includes('?') ? '&' : '?';
+  let info = null;
+  try {
+    const response = await fetch(`${videoUrl}${sep}x-tos-process=video/info`, { signal });
+    info = await response.json();
+  } catch (error) {
+    info = null;
+  }
+  const duration = Number((info && info.format && info.format.duration) || (uploaded && uploaded.duration) || 0);
+  const count = Math.min(12, Math.max(1, Number((args && args.count) || 5)));
+  let times = Array.isArray(args && args.times) && args.times.length
+    ? args.times.map((value) => Math.max(0, Number(value) || 0))
+    : [];
+  if (!times.length) {
+    if (duration > 0) {
+      times = Array.from({ length: count }, (_, index) => Math.max(0.1, (duration * (index + 0.5)) / count));
+    } else {
+      times = Array.from({ length: count }, (_, index) => 0.5 + index);
+    }
+  }
+  const frames = times.map((time) => ({
+    time: Number(time.toFixed(2)),
+    url: `${videoUrl}${sep}x-tos-process=video/snapshot,t_${Math.round(time * 1000)},f_jpg`,
+  }));
+  return { videoUrl, duration, frames };
+}
+
+function normalizeMediaShots(batch) {
+  return {
+    batchId: String((batch && batch.batchId) || ''),
+    status: String((batch && batch.status) || ''),
+    error: String((batch && batch.error) || ''),
+    videoUrl: String((batch && batch.videoUrl) || ''),
+    shots: (batch && Array.isArray(batch.shots) ? batch.shots : []).map((shot) => ({
+      shotId: String(shot.id || ''),
+      index: Number(shot.shotIndex || 0),
+      start: Number(shot.startTime || 0),
+      end: Number(shot.endTime || 0),
+      script: shot.script || '',
+      status: shot.status || '',
+      strategy: shot.strategy || '',
+      sourceUrl: shot.sourceUrl || '',
+      thumbUrl: shot.thumbUrl || '',
+      resultUrl: shot.resultUrl || '',
+      error: shot.error || '',
+    })),
+  };
+}
+
+function mediaShotsText(value) {
+  const lines = (value.shots || []).map((shot) => {
+    const start = (Number(shot.start) / 1000).toFixed(1);
+    const end = (Number(shot.end) / 1000).toFixed(1);
+    return `#${shot.index || '?'} ${start}-${end}s [${shot.status || '-'}]\nshotId：${shot.shotId || '-'}\n源片：${shot.sourceUrl || '—'}\n缩略图：${shot.thumbUrl || '—'}\n脚本：${shot.script || '（生成中）'}${shot.resultUrl ? `\n结果：${shot.resultUrl}` : ''}`;
+  });
+  return `批次 ${value.batchId}（${value.status}）\n${lines.join('\n')}`;
+}
+
+async function pollMediaBatch(token, batchId, signal, timeoutMs = 8 * 60 * 1000) {
+  const deadline = Date.now() + timeoutMs;
+  let batch = null;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    if (signal && signal.aborted) throw new Error('已取消');
+    batch = await fetchJson(`${API}/media-shot/${encodeURIComponent(batchId)}`, { token, signal });
+    const status = batch && batch.status;
+    if (status === 'script_completed' || status === 'failed') return normalizeMediaShots(batch);
+  }
+  return normalizeMediaShots(batch || { batchId });
+}
+
+async function breakdownVideo(ctx, args, signal) {
+  const credentials = ctx.get('credentials');
+  if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+  const hit = await credentials.resolve(CRED_REF);
+  if (!hit || !hit.value) throw new Error('请先在狸猫AI面板点击「连接狸猫AI」登录');
+  const token = hit.value;
+
+  const input = String((args && args.video) || '').trim();
+  if (!input) throw new Error('请提供视频：本机路径或 http(s) URL');
+  let videoUrl = input;
+  let uploaded = null;
+  if (!/^https?:\/\//i.test(input)) {
+    uploaded = await uploadAsset(token, input, signal);
+    videoUrl = uploaded.fileUrl || uploaded.url || '';
+  }
+  if (!videoUrl) throw new Error('视频上传失败：没有返回地址');
+
+  let duration = Number((args && args.videoDuration) || 0);
+  let size = Number((args && args.videoSize) || 0);
+  if (!duration || !size) {
+    try {
+      const sep = videoUrl.includes('?') ? '&' : '?';
+      const info = await (await fetch(`${videoUrl}${sep}x-tos-process=video/info`, { signal })).json();
+      duration = duration || Number(info && info.format && info.format.duration) || 0;
+      size = size || Number(info && info.format && info.format.size) / (1024 * 1024);
+    } catch (error) {
+      /* 参数可缺省，后端会用默认值 */
+    }
+  }
+
+  const body = {
+    videoUrl,
+    videoSize: size ? Number(size.toFixed(2)) : 0,
+    videoDuration: duration ? Math.round(duration) : null,
+  };
+  if (args && args.segmentThreshold != null) body.segmentThreshold = Number(args.segmentThreshold);
+  if (args && args.minDuration != null) body.minDuration = Number(args.minDuration);
+  if (args && args.maxDuration != null) body.maxDuration = Number(args.maxDuration);
+
+  const created = await fetchJson(`${API}/media-shot/breakdown`, { method: 'POST', token, body, signal });
+  const batchId = String((created && created.batchId) || '');
+  if (!batchId) throw new Error('拆解提交失败：未返回批次ID');
+  const timeoutMs = Math.min(15 * 60 * 1000, Math.max(60000, Number((args && args.timeoutMs) || 8 * 60 * 1000)));
+  const batch = await pollMediaBatch(token, batchId, signal, timeoutMs);
+  return { ...batch, batchId };
+}
+
+async function mediaShotGenerate(ctx, args, signal) {
+  const credentials = ctx.get('credentials');
+  if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+  const hit = await credentials.resolve(CRED_REF);
+  if (!hit || !hit.value) throw new Error('请先在狸猫AI面板点击「连接狸猫AI」登录');
+  const token = hit.value;
+
+  const batchId = String((args && args.batchId) || '').trim();
+  const shotId = Number((args && args.shotId) || 0);
+  if (!batchId || !shotId) throw new Error('请提供 batchId 和 shotId');
+
+  const toRef = async (value, label) => {
+    if (!value) return null;
+    const asset = await resolveAsset(token, value, 'image', signal);
+    return { assetId: asset.assetId || null, type: 'image', url: asset.url, name: label };
+  };
+  const body = { shotId };
+  let scriptOverride = args && args.script ? String(args.script) : '';
+  if (args && args.keepBackground) {
+    const batch = await fetchJson(`${API}/media-shot/${encodeURIComponent(batchId)}`, { token, signal });
+    const shot = (batch && Array.isArray(batch.shots) ? batch.shots : []).find((item) => String(item.id) === String(shotId));
+    let source = scriptOverride || (shot && shot.script) || '';
+    if (source) {
+      try {
+        const parsed = JSON.parse(source);
+        parsed.sceneDescription = `${parsed.sceneDescription || ''}；背景保持与参考视频相似，尽量保留原场景的布局、色调和道具。`;
+        scriptOverride = JSON.stringify(parsed);
+      } catch (error) {
+        scriptOverride = `${source}\n背景保持与参考视频相似，尽量保留原场景的布局、色调和道具。`;
+      }
+    }
+  }
+  if (scriptOverride) body.script = scriptOverride;
+  const product = await toRef(args && args.product, 'replace-product');
+  const person = await toRef(args && args.person, 'replace-person');
+  const scene = await toRef(args && args.scene, 'replace-scene');
+  if (!product && !person && !scene) {
+    throw new Error('没有替换素材，已跳过生成；原片镜头请用 limao_media_shots 的 sourceUrl');
+  }
+  if (product) body.replaceProduct = product;
+  if (person) body.replacePerson = person;
+  if (scene) body.replaceScene = scene;
+
+  const created = await fetchJson(`${API}/media-shot/generate`, { method: 'POST', token, body, signal });
+  const taskId = String((created && created.taskId) || '');
+  if (!taskId) throw new Error('生成提交失败：未返回任务ID');
+
+  const deadline = Date.now() + 10 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    if (signal && signal.aborted) throw new Error('已取消');
+    const batch = await fetchJson(`${API}/media-shot/${encodeURIComponent(batchId)}`, { token, signal });
+    const shot = (batch && Array.isArray(batch.shots) ? batch.shots : []).find((item) => String(item.id) === String(shotId));
+    if (shot && shot.status === 'generated' && shot.resultUrl) {
+      return { batchId, shotId: String(shotId), taskId, status: 'generated', url: shot.resultUrl };
+    }
+    if (shot && shot.status === 'failed') throw new Error(shot.error || '分镜生成失败');
+  }
+  throw new Error('分镜生成超时，请稍后在站内查看');
+}
+
 export function apply(ctx) {
   ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
-    name: 'limao-ai',
-    description: '找 LiMaoTV 参考作品，并帮助规划 AI 图片/视频生成 / Find LiMaoTV references and plan AI image/video generation',
-    whenToUse: '当用户想要电商短视频参考、按品类找案例，或提到狸猫AI / LiMaoTV、要生成图片/视频时使用。',
-    content: SKILL_CONTENT,
+    name: 'limao',
+    description: '狸猫AI 总入口：生图、生视频、爆款复刻；账号与模型查询。',
+    content: `# 狸猫AI
+
+DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
+
+- 生图 → \`limao-image\` 技能
+- 生视频 → \`limao-video\` 技能
+- 爆款复刻 → \`limao-replica\` 技能
+
+账号：\`limao_account\`（昵称/积分）
+模型：\`limao_models\`（type=image/video）
+
+所有生成都会消耗积分；生成前先让用户确认。`,
+    invocation: { modelInvocable: true, userInvocable: true },
+    source: 'custom',
+  })));
+
+  ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
+    name: 'limao-image',
+    description: '狸猫AI 生图：选模型/比例/分辨率，生成图片，支持参考图、编辑和图片风格工具。',
+    content: `# 狸猫AI 生图
+
+1. 先调用 \`limao_models\`（type=image），让用户选择模型、比例、分辨率（质量档位）。
+2. 调用 \`limao_generate_image\`：prompt、model、ratio、resolution、refs（参考图，本机路径/URL）、count、quality。
+3. 编辑/风格：\`limao_edit\`（enhance_image 等）、\`limao_image_style\`（换装/换脸/入景/商品使用）。
+4. 生成前告诉用户会消耗积分，不要静默使用默认模型。`,
+    invocation: { modelInvocable: true, userInvocable: true },
+    source: 'custom',
+  })));
+
+  ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
+    name: 'limao-video',
+    description: '狸猫AI 生视频：选模型/比例/分辨率/时长，支持参考图、参考视频、首尾帧和音频。',
+    content: `# 狸猫AI 生视频
+
+1. 先调用 \`limao_models\`（type=video），让用户选择模型、比例、分辨率、时长。
+2. 调用 \`limao_generate_video\`：prompt、model、ratio、resolution、duration、refs、referenceVideo、firstFrame、lastFrame、audio。
+3. referenceVideo 用于参考原视频的镜头/动作/口型/音频；参考图用于人物/场景/商品。
+4. 生成前告诉用户会消耗积分。`,
+    invocation: { modelInvocable: true, userInvocable: true },
+    source: 'custom',
+  })));
+
+  ctx.inject(['skills'], (scope) => scope.effect(() => scope.skills.register({
+    name: 'limao-replica',
+    description: '爆款视频复刻：理解视频、列出可替换变量，用户决策后用参考视频生成新视频。',
+    content: `# 爆款复刻
+
+1. 理解：调用 \`limao_video_frames\`，拿到画幅、帧率、时长、是否有音轨和关键帧；逐帧分析场景、人物、服装、商品、动作、口播、镜头、光线/风格。
+2. 变量表：把每一项列给用户，选择 保留 / 替换 / 不关心。
+3. 用户全部保留 → 直接停止，不生成、不消耗积分。
+4. 生成：\`limao_generate_video\`，referenceVideo=原视频，refs=替换图（人物/场景/商品），ratio=原画幅或新比例，duration=原时长或新时长；要换语音时传 audio；prompt 明确“保留哪些、替换哪些”。
+5. 验收：检查画幅、时长、音轨、口型；缺音轨时可合并原音频。
+6. 不依赖后端 media-shot / hot-replica 模板。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -520,6 +770,7 @@ export function apply(ctx) {
         firstFrame: { type: 'string', description: '可选：首帧图片路径或 URL' },
         lastFrame: { type: 'string', description: '可选：尾帧图片路径或 URL' },
         audio: { type: 'array', items: { type: 'string' }, description: '可选：音频参考，本机路径或 URL' },
+        referenceVideo: { type: 'string', description: '可选：参考视频（本机路径或 URL），用于复刻原视频的镜头/动作/口型/音频' },
         source: { type: 'string', description: '可选：来源标识（模板/工具），普通生成不用传' },
       },
       required: ['prompt'],
@@ -767,6 +1018,171 @@ export function apply(ctx) {
     },
     async execute(args, exec) {
       return accountInfo(ctx, args, exec && exec.signal);
+    },
+  });
+
+  register({
+    name: 'limao_video_frames',
+    timeoutMs: 2 * 60 * 1000,
+    description: '上传/读取视频并抽取关键帧，用于爆款复刻拆解（本机路径或 URL）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        video: { type: 'string', description: '视频本机路径或 http(s) URL' },
+        count: { type: 'number', description: '关键帧数量，默认 5，最大 12' },
+        times: { type: 'array', items: { type: 'number' }, description: '可选：指定抽帧时间（秒）' },
+      },
+      required: ['video'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          videoUrl: { type: 'string' },
+          duration: { type: 'number' },
+          frames: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { time: { type: 'number' }, url: { type: 'string' } },
+              required: ['time', 'url'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['videoUrl', 'duration', 'frames'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        const lines = value.frames.map((frame, index) => `${index + 1}. ${frame.time}s ${frame.url}`).join('\n');
+        return [{ type: 'text', text: `视频 ${value.duration ? value.duration.toFixed(1) + 's' : ''}，关键帧：\n${lines}` }];
+      },
+    },
+    async execute(args, exec) {
+      return videoFrames(ctx, args, exec && exec.signal);
+    },
+  });
+
+  register({
+    name: 'limao_video_breakdown',
+    timeoutMs: 10 * 60 * 1000,
+    description: '用狸猫AI 拉片拆解爆款视频：切分镜头并生成每镜脚本。调用后返回 batchId 和镜头列表，确认替换方案后再生成。',
+    parameters: {
+      type: 'object',
+      properties: {
+        video: { type: 'string', description: '视频本机路径或 http(s) URL' },
+        videoDuration: { type: 'number', description: '可选：视频时长（秒）' },
+        segmentThreshold: { type: 'number', description: '可选：切分敏感度 0-100，越低切得越碎' },
+        minDuration: { type: 'number', description: '可选：最短切片时长（秒）' },
+        maxDuration: { type: 'number', description: '可选：最长切片时长（秒）' },
+        timeoutMs: { type: 'number', description: '可选：等待拆解超时，默认 8 分钟' },
+      },
+      required: ['video'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          batchId: { type: 'string' },
+          status: { type: 'string' },
+          error: { type: 'string' },
+          videoUrl: { type: 'string' },
+          shots: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                shotId: { type: 'string' }, index: { type: 'number' },
+                start: { type: 'number' }, end: { type: 'number' },
+                script: { type: 'string' }, status: { type: 'string' }, strategy: { type: 'string' },
+                sourceUrl: { type: 'string' }, thumbUrl: { type: 'string' }, resultUrl: { type: 'string' }, error: { type: 'string' },
+              },
+              additionalProperties: true,
+            },
+          },
+        },
+        required: ['batchId', 'status', 'shots'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: mediaShotsText(value) }];
+      },
+    },
+    async execute(args, exec) {
+      return breakdownVideo(ctx, args, exec && exec.signal);
+    },
+  });
+
+  register({
+    name: 'limao_media_shots',
+    timeoutMs: 30000,
+    description: '查询拉片拆解批次与分镜（脚本/状态/结果），用于确认和恢复。',
+    parameters: {
+      type: 'object',
+      properties: { batchId: { type: 'string', description: '拆解批次ID' } },
+      required: ['batchId'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          batchId: { type: 'string' }, status: { type: 'string' }, error: { type: 'string' }, videoUrl: { type: 'string' },
+          shots: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        required: ['batchId', 'status', 'shots'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: mediaShotsText(value) }];
+      },
+    },
+    async execute(args, exec) {
+      const credentials = ctx.get('credentials');
+      if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+      const hit = await credentials.resolve(CRED_REF);
+      if (!hit || !hit.value) throw new Error('请先在面板连接账号');
+      const batch = await fetchJson(`${API}/media-shot/${encodeURIComponent(String(args.batchId))}`, { token: hit.value, signal: exec && exec.signal });
+      return normalizeMediaShots(batch);
+    },
+  });
+
+  register({
+    name: 'limao_shot_generate',
+    timeoutMs: 11 * 60 * 1000,
+    description: '仅在有替换素材时使用：对拉片拆解出的某个分镜换商品/人物/场景生成，消耗积分。没有替换素材不要调用，直接返回原片。',
+    parameters: {
+      type: 'object',
+      properties: {
+        batchId: { type: 'string', description: '拆解批次ID' },
+        shotId: { type: 'number', description: '分镜ID' },
+        script: { type: 'string', description: '可选：覆盖该分镜脚本' },
+        product: { type: 'string', description: '可选：替换商品图（路径/URL）' },
+        person: { type: 'string', description: '可选：替换人物图（路径/URL）' },
+        scene: { type: 'string', description: '可选：替换场景图（路径/URL）' },
+        keepBackground: { type: 'boolean', description: '可选：保持与原视频相似的背景（不传 scene 时，改写脚本里的场景描述）；需同时提供 person 或 product' },
+      },
+      required: ['batchId', 'shotId'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          batchId: { type: 'string' }, shotId: { type: 'string' }, taskId: { type: 'string' },
+          status: { type: 'string' }, url: { type: 'string' },
+        },
+        required: ['batchId', 'shotId', 'taskId', 'status', 'url'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: `分镜 ${value.shotId} 已生成：${value.url}` }];
+      },
+    },
+    async execute(args, exec) {
+      return mediaShotGenerate(ctx, args, exec && exec.signal);
     },
   });
 

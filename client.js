@@ -2321,7 +2321,7 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
-    const PLUGIN_VERSION = '0.7.9';
+    const PLUGIN_VERSION = '0.7.11';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
@@ -3151,8 +3151,8 @@ var qrcode = function() {
       },
       {
         name: 'limao_generate_video',
-        desc: '从提示词生成视频，支持参考图、首尾帧和音频；type=image 也能出图。',
-        params: 'prompt、type、model、ratio、resolution、duration、refs、firstFrame、lastFrame、audio、source',
+        desc: '从提示词生成视频，支持参考图、参考视频、首尾帧和音频；type=image 也能出图。',
+        params: 'prompt、type、model、ratio、resolution、duration、refs、referenceVideo、firstFrame、lastFrame、audio、source',
         example: '用首帧这张图生成 5 秒视频',
       },
       {
@@ -3166,6 +3166,30 @@ var qrcode = function() {
         desc: '查看图片/视频模型及可用参数。',
         params: 'type（image/video）',
         example: '看看图片模型和比例',
+      },
+      {
+        name: 'limao_video_breakdown',
+        desc: '拉片拆解爆款视频：切镜头并生成每镜脚本。',
+        params: 'video（路径/URL）、segmentThreshold、minDuration、maxDuration',
+        example: '把这个爆款视频拆成镜头和脚本',
+      },
+      {
+        name: 'limao_media_shots',
+        desc: '查询拆解批次和分镜脚本/结果。',
+        params: 'batchId',
+        example: '看看这个批次的镜头',
+      },
+      {
+        name: 'limao_shot_generate',
+        desc: '仅在有替换素材时使用：对某个分镜换商品/人物/场景生成。无替换时不要调用，直接返回原片。',
+        params: 'batchId、shotId、product、person、scene、keepBackground、script',
+        example: '把第 2 个镜头换成新商品',
+      },
+      {
+        name: 'limao_video_frames',
+        desc: '抽取视频关键帧，用于爆款复刻拆解。',
+        params: 'video（路径/URL）、count、times',
+        example: '把这个爆款视频拆成关键帧',
       },
       {
         name: 'limao_history',
