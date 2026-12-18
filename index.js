@@ -1,9 +1,78 @@
 import { readFile } from 'node:fs/promises';
-import { basename, extname } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, join } from 'node:path';
+import { hashTaskKey, isReusableSucceeded, pick } from './lib/params.js';
 
 /** Host half of the LiMao site bundle: runtime skill + LiMaoTV video generation tool. */
 const API = 'https://api.limaoai.tv/api/app';
 const CRED_REF = 'LIMAO_USER_TOKEN';
+const TASKS_FILE = join(homedir(), '.dsh', 'laimao-tasks.json');
+const TASK_REUSE_MS = 15 * 60 * 1000;
+
+function loadLocalTasks() {
+  try {
+    const parsed = JSON.parse(readFileSync(TASKS_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function saveLocalTasks(list) {
+  const dir = dirname(TASKS_FILE);
+  mkdirSync(dir, { recursive: true });
+  const tmp = `${TASKS_FILE}.tmp`;
+  writeFileSync(tmp, JSON.stringify(list.slice(0, 500), null, 2));
+  renameSync(tmp, TASKS_FILE);
+}
+
+function recordLocalTask(entry) {
+  const list = loadLocalTasks();
+  const index = list.findIndex((item) => item.taskId === entry.taskId);
+  const next = { ...(index >= 0 ? list[index] : {}), ...entry, updatedAt: new Date().toISOString() };
+  if (index >= 0) list[index] = next;
+  else list.unshift(next);
+  saveLocalTasks(list);
+}
+
+function updateLocalTask(taskId, patch) {
+  const list = loadLocalTasks();
+  const index = list.findIndex((item) => String(item.taskId) === String(taskId));
+  if (index < 0) return;
+  list[index] = { ...list[index], ...patch, updatedAt: new Date().toISOString() };
+  saveLocalTasks(list);
+}
+
+async function findReusableTask(token, key, signal) {
+  const candidates = loadLocalTasks()
+    .filter((item) => item.key === key)
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  for (const task of candidates) {
+    if (task.status === 'succeeded') {
+      if (isReusableSucceeded(task, Date.now(), TASK_REUSE_MS)) return task;
+      continue;
+    }
+    if (task.status !== 'running') continue;
+    try {
+      const remote = await fetchJson(`${API}/tasks/${encodeURIComponent(String(task.taskId))}`, { token, signal });
+      const status = String((remote && remote.status) || '');
+      const url = String((remote && (remote.assetUrl || remote.resultUrl)) || '');
+      if (status === 'succeeded' && url) {
+        updateLocalTask(task.taskId, { status: 'succeeded', url });
+        return { ...task, status: 'succeeded', url };
+      }
+      if (status === 'failed' || status === 'expired') {
+        updateLocalTask(task.taskId, { status, error: String((remote && remote.error) || '') });
+        continue;
+      }
+      return { ...task, status: 'running' };
+    } catch (error) {
+      return task;
+    }
+  }
+  return null;
+}
 
 const SKILL_CONTENT = `# 狸猫AI · LiMaoTV
 
@@ -96,10 +165,6 @@ async function fetchJson(url, { method = 'GET', token, body, signal } = {}) {
     throw failure;
   }
   return payload.data;
-}
-
-function pick(values, wanted, fallback) {
-  return Array.isArray(values) && values.includes(wanted) ? wanted : fallback;
 }
 
 function mimeForPath(filePath) {
@@ -204,6 +269,28 @@ async function generateVideo(ctx, args, signal) {
   }
 
   const refs = await buildRefs(token, args, 'video', signal);
+  const generateAudio = (args && (args.referenceVideo || (Array.isArray(args.audio) && args.audio.length))) ? 1 : 0;
+  const source = String((args && args.source) || '');
+  const taskKey = hashTaskKey({
+    type: 'video',
+    modelId: String(model.id),
+    prompt,
+    ratio,
+    resolution,
+    duration,
+    generateAudio,
+    refs: refs.map((ref) => ({ type: ref.type, url: ref.url })),
+  });
+  const reusable = await findReusableTask(token, taskKey, signal);
+  if (reusable) {
+    return {
+      status: reusable.status,
+      taskId: reusable.taskId,
+      url: reusable.url || '',
+      model: reusable.modelName || '',
+      text: `已有相同的视频任务（taskId：${reusable.taskId}），未重复提交。${reusable.status === 'running' ? '仍在生成，请用 limao_task 查询。' : `结果：${reusable.url}`}`,
+    };
+  }
 
   const created = await fetchJson(`${API}/models/creation`, {
     method: 'POST',
@@ -218,17 +305,31 @@ async function generateVideo(ctx, args, signal) {
       ratio,
       resolution,
       duration,
-      generateAudio: (args && (args.referenceVideo || (Array.isArray(args.audio) && args.audio.length))) ? 1 : 0,
+      generateAudio,
       refs,
       canvasId: '',
       subId: '',
       teamId: '',
-      source: String((args && args.source) || ''),
+      source,
       amount: model.amount || 0,
     },
   });
   const taskId = String((created && created.taskId) || '');
   if (!taskId) throw new Error('提交失败：未返回任务ID');
+  recordLocalTask({
+    taskId,
+    type: 'video',
+    key: taskKey,
+    prompt,
+    modelName: model.modelName,
+    ratio,
+    resolution,
+    duration,
+    status: 'running',
+    url: '',
+    source,
+    createdAt: new Date().toISOString(),
+  });
 
   const deadline = Date.now() + 10 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -239,6 +340,7 @@ async function generateVideo(ctx, args, signal) {
     if (status === 'succeeded') {
       const url = task.assetUrl || task.resultUrl || '';
       if (!url) throw new Error('生成完成但没有返回视频地址');
+      updateLocalTask(taskId, { status: 'succeeded', url });
       return {
         status,
         taskId,
@@ -248,6 +350,7 @@ async function generateVideo(ctx, args, signal) {
       };
     }
     if (status === 'failed' || status === 'expired') {
+      updateLocalTask(taskId, { status, error: String(task.error || '') });
       throw new Error(task.error || '生成失败');
     }
   }
@@ -283,6 +386,29 @@ async function generateImage(ctx, args, signal) {
   const resolution = pick(extend.resolution, args.resolution, extend.default_resolution || '1k');
 
   const refs = await buildRefs(token, args, 'image', signal);
+  const count = Math.max(1, Number((args && args.count) || 1));
+  const quality = args && args.quality ? String(args.quality) : '';
+  const source = String((args && args.source) || '');
+  const taskKey = hashTaskKey({
+    type: 'image',
+    modelId: String(model.id),
+    prompt,
+    ratio,
+    resolution,
+    count,
+    quality,
+    refs: refs.map((ref) => ({ type: ref.type, url: ref.url })),
+  });
+  const reusable = await findReusableTask(token, taskKey, signal);
+  if (reusable) {
+    return {
+      status: reusable.status,
+      taskId: reusable.taskId,
+      url: reusable.url || '',
+      model: reusable.modelName || '',
+      text: `已有相同的图片任务（taskId：${reusable.taskId}），未重复提交。${reusable.status === 'running' ? '仍在生成，请用 limao_task 查询。' : `结果：${reusable.url}`}`,
+    };
+  }
 
   const created = await fetchJson(`${API}/models/creation`, {
     method: 'POST',
@@ -297,17 +423,30 @@ async function generateImage(ctx, args, signal) {
       ratio,
       resolution,
       refs,
-      count: Math.max(1, Number((args && args.count) || 1)),
-      ...(args && args.quality ? { quality: String(args.quality) } : {}),
+      count,
+      ...(quality ? { quality } : {}),
       canvasId: '',
       subId: '',
       teamId: '',
-      source: String((args && args.source) || ''),
+      source,
       amount: model.amount || 0,
     },
   });
   const taskId = String((created && created.taskId) || '');
   if (!taskId) throw new Error('提交失败：未返回任务ID');
+  recordLocalTask({
+    taskId,
+    type: 'image',
+    key: taskKey,
+    prompt,
+    modelName: model.modelName,
+    ratio,
+    resolution,
+    status: 'running',
+    url: '',
+    source,
+    createdAt: new Date().toISOString(),
+  });
 
   const deadline = Date.now() + 6 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -318,6 +457,7 @@ async function generateImage(ctx, args, signal) {
     if (status === 'succeeded') {
       const url = task.assetUrl || task.resultUrl || '';
       if (!url) throw new Error('生成完成但没有返回图片地址');
+      updateLocalTask(taskId, { status: 'succeeded', url });
       return {
         status,
         taskId,
@@ -327,6 +467,7 @@ async function generateImage(ctx, args, signal) {
       };
     }
     if (status === 'failed' || status === 'expired') {
+      updateLocalTask(taskId, { status, error: String(task.error || '') });
       throw new Error(task.error || '生成失败');
     }
   }
@@ -352,8 +493,13 @@ async function history(ctx, args, signal) {
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (args && args.source) params.set('source', String(args.source));
 
-  const data = await fetchJson(`${API}/ai-${type}/history?${params.toString()}`, { token, signal });
-  const list = (data && Array.isArray(data.list) ? data.list : []).map((item) => ({
+  let data = null;
+  try {
+    data = await fetchJson(`${API}/ai-${type}/history?${params.toString()}`, { token, signal });
+  } catch (error) {
+    data = null;
+  }
+  const remote = (data && Array.isArray(data.list) ? data.list : []).map((item) => ({
     taskId: String(item.taskId || item.id || ''),
     status: String(item.status || ''),
     url: item.url || item.assetUrl || item.resultUrl || item.videoUrl || item.imageUrl || '',
@@ -362,7 +508,25 @@ async function history(ctx, args, signal) {
     createdAt: item.createdAt || item.createTime || '',
     error: item.error || '',
   }));
-  return { type, total: Number((data && data.totalCount) || list.length), list };
+  const local = loadLocalTasks()
+    .filter((item) => item.type === type && (!args.source || item.source === String(args.source)))
+    .map((item) => ({
+      taskId: String(item.taskId || ''),
+      status: String(item.status || ''),
+      url: item.url || '',
+      prompt: item.prompt || '',
+      modelName: item.modelName || '',
+      createdAt: item.createdAt || '',
+      error: item.error || '',
+    }));
+  const merged = new Map();
+  for (const item of [...remote, ...local]) {
+    if (!item.taskId) continue;
+    merged.set(item.taskId, { ...(merged.get(item.taskId) || {}), ...item });
+  }
+  const all = [...merged.values()].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+  const start = (page - 1) * limit;
+  return { type, total: all.length, list: all.slice(start, start + limit) };
 }
 
 const STYLE_SOURCES = {
@@ -480,9 +644,57 @@ async function listModels(ctx, args, signal) {
         : {},
       quality: Array.isArray(extend.quality) ? extend.quality : [],
       costTime: extend.costTime != null ? String(extend.costTime) : '',
+      amount: item.amount != null ? Number(item.amount) : 0,
     };
   });
   return { type, models };
+}
+
+async function estimateCost(ctx, args, signal) {
+  const credentials = ctx.get('credentials');
+  if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
+  const hit = await credentials.resolve(CRED_REF);
+  if (!hit || !hit.value) throw new Error('请先在狸猫AI面板点击「连接狸猫AI」登录');
+  const token = hit.value;
+
+  const type = args && args.type === 'video' ? 'video' : 'image';
+  const wanted = String((args && args.model) || '').trim();
+  if (!wanted) throw new Error('请指定模型（先调用 limao_models 查看）');
+  const models = await fetchJson(`${API}/models?type=${type}`, { token, signal });
+  const list = Array.isArray(models) ? models : [];
+  const model = list.find((item) => String(item.id) === wanted || item.modelName === wanted || item.modelSlug === wanted);
+  if (!model) throw new Error(`没有找到模型：${wanted}`);
+
+  const extend = model.extend || {};
+  const ratio = pick(extend.ratio, args.ratio, extend.default_ratio || (type === 'video' ? '9:16' : '1:1'));
+  const resolution = pick(extend.resolution, args.resolution, extend.default_resolution || (type === 'video' ? '480p' : '1k'));
+  const body = { modelId: String(model.id), type, ratio, resolution };
+  if (type === 'video') {
+    const bounds = Array.isArray(extend.duration) ? extend.duration : [];
+    let duration = Number(args.duration);
+    if (!Number.isFinite(duration) || duration <= 0) {
+      duration = Number(extend.default_duration) > 0 ? Number(extend.default_duration) : 5;
+    }
+    if (bounds.length === 2) duration = Math.min(Math.max(duration, Number(bounds[0])), Number(bounds[1]));
+    body.duration = duration;
+  } else {
+    body.count = Math.max(1, Number(args.count || 1));
+    if (args.quality) body.quality = String(args.quality);
+  }
+  const refs = await buildRefs(token, args, type, signal);
+  if (refs.length) body.refs = refs;
+
+  const data = await fetchJson(`${API}/models/estimate`, { method: 'POST', token, body, signal });
+  const points = typeof data === 'number' ? data : Number((data && (data.points ?? data.amount ?? data.estimate)) || 0);
+  return {
+    type,
+    model: model.modelName,
+    ratio,
+    resolution,
+    duration: body.duration || 0,
+    count: body.count || 0,
+    points,
+  };
 }
 
 async function accountInfo(ctx, args, signal) {
@@ -581,7 +793,7 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 1. 先调用 \`limao_models\`（type=image），让用户选择模型、比例、分辨率（质量档位）。
 2. 调用 \`limao_generate_image\`：prompt、model、ratio、resolution、refs（参考图，本机路径/URL）、count、quality。
 3. 编辑/风格：\`limao_edit\`（enhance_image 等）、\`limao_image_style\`（换装/换脸/入景/商品使用）。
-4. 生成前告诉用户会消耗积分，不要静默使用默认模型。`,
+4. 生成前先调用 \`limao_estimate\` 预估积分并让用户确认，不要静默使用默认模型。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -594,7 +806,7 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 1. 先调用 \`limao_models\`（type=video），让用户选择模型、比例、分辨率、时长。
 2. 调用 \`limao_generate_video\`：prompt、model、ratio、resolution、duration、refs、referenceVideo、firstFrame、lastFrame、audio。
 3. referenceVideo 用于参考原视频的镜头/动作/口型/音频；参考图用于人物/场景/商品。
-4. 生成前告诉用户会消耗积分。
+4. 生成前先调用 \`limao_estimate\` 预估积分并让用户确认。
 5. 如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询，直到 succeeded/failed。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
@@ -626,7 +838,7 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 - audio = 用户上传的新音频（替换音色时）
 - model / ratio / resolution / duration = 用户选择
 - prompt 明确“保留哪些、替换哪些”
-生成前提醒会消耗积分。
+生成前先调用 \`limao_estimate\` 预估积分并让用户确认。
 
 ## 5. 验收
 检查画幅、分辨率、时长、音轨、口型；缺音轨时可合并原音频。
@@ -758,8 +970,13 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
       if (!credentials) throw new Error('当前 Harness 没有启用凭证存储');
       const hit = await credentials.resolve(CRED_REF);
       if (!hit || !hit.value) throw new Error('请先在面板连接账号');
-      const task = await fetchJson(`${API}/tasks/${encodeURIComponent(String(args.taskId))}`, { token: hit.value, signal: exec && exec.signal });
-      return { status: String((task && task.status) || ''), url: String((task && (task.assetUrl || task.resultUrl)) || ''), error: String((task && task.error) || '') };
+      const taskId = String(args.taskId);
+      const task = await fetchJson(`${API}/tasks/${encodeURIComponent(taskId)}`, { token: hit.value, signal: exec && exec.signal });
+      const status = String((task && task.status) || '');
+      const url = String((task && (task.assetUrl || task.resultUrl)) || '');
+      const error = String((task && task.error) || '');
+      updateLocalTask(taskId, { status, url, error });
+      return { status, url, error };
     },
   });
 
@@ -804,7 +1021,12 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
         additionalProperties: false,
       },
       render(args, value) {
-        return [{ type: 'text', text: `共 ${value.total} 条${value.type === 'video' ? '视频' : '图片'}记录` }];
+        const lines = (value.list || []).map((item, index) => {
+          const head = [item.status || '?', item.modelName || '', item.taskId || ''].filter(Boolean).join(' | ');
+          const prompt = String(item.prompt || '').replace(/\s+/g, ' ').slice(0, 80);
+          return `${index + 1}. ${head}${item.url ? `\n   ${item.url}` : ''}${prompt ? `\n   ${prompt}` : ''}`;
+        });
+        return [{ type: 'text', text: `共 ${value.total} 条${value.type === 'video' ? '视频' : '图片'}记录\n${lines.join('\n')}` }];
       },
     },
     async execute(args, exec) {
@@ -905,6 +1127,7 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
                 durations: { type: 'object', additionalProperties: true },
                 quality: { type: 'array', items: { type: 'string' } },
                 costTime: { type: 'string' },
+                amount: { type: 'number' },
               },
               additionalProperties: true,
             },
@@ -914,12 +1137,63 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
         additionalProperties: false,
       },
       render(args, value) {
-        const names = (value.models || []).map((m) => m.name).filter(Boolean).join('、');
-        return [{ type: 'text', text: `${value.type === 'video' ? '视频' : '图片'}模型：${names}` }];
+        const lines = (value.models || []).map((model, index) => {
+          const parts = [model.id ? `[id ${model.id}] ${model.name || ''}`.trim() : (model.name || model.id)];
+          if (model.ratios && model.ratios.length) parts.push(`比例 ${model.ratios.join('/')}`);
+          if (model.resolutions && model.resolutions.length) parts.push(`分辨率 ${model.resolutions.join('/')}`);
+          if (model.quality && model.quality.length) parts.push(`质量 ${model.quality.join('/')}`);
+          if (model.durations && (model.durations.min || model.durations.max)) parts.push(`时长 ${model.durations.min || '?'}-${model.durations.max || '?'}s`);
+          else if (model.defaultDuration > 0) parts.push(`时长 ${model.defaultDuration}s`);
+          const defaults = [model.defaultRatio, model.defaultResolution, model.defaultDuration > 0 ? `${model.defaultDuration}s` : ''].filter(Boolean);
+          if (defaults.length) parts.push(`默认 ${defaults.join(' / ')}`);
+          if (model.amount > 0) parts.push(`积分 ${model.amount}`);
+          if (model.costTime) parts.push(`耗时 ${model.costTime}`);
+          return `${index + 1}. ${parts.filter(Boolean).join(' | ')}`;
+        });
+        return [{ type: 'text', text: `${value.type === 'video' ? '视频' : '图片'}模型：\n${lines.join('\n')}` }];
       },
     },
     async execute(args, exec) {
       return listModels(ctx, args, exec && exec.signal);
+    },
+  });
+
+  register({
+    name: 'limao_estimate',
+    timeoutMs: 60000,
+    description: '预估一次生成要消耗的积分。生成前先调用它，让用户确认。',
+    parameters: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['image', 'video'], description: '图片或视频，默认 image' },
+        model: { type: 'string', description: '模型名/ID/slug（先 limao_models）' },
+        ratio: { type: 'string', description: '比例' },
+        resolution: { type: 'string', description: '分辨率' },
+        duration: { type: 'number', description: '视频时长（秒）' },
+        count: { type: 'number', description: '图片数量' },
+        quality: { type: 'string', description: '图片质量档位' },
+        refs: { type: 'array', items: { type: 'string' }, description: '参考图（可选）' },
+      },
+      required: ['model'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          type: { type: 'string' }, model: { type: 'string' },
+          ratio: { type: 'string' }, resolution: { type: 'string' },
+          duration: { type: 'number' }, count: { type: 'number' }, points: { type: 'number' },
+        },
+        required: ['type', 'model', 'ratio', 'resolution', 'points'],
+        additionalProperties: false,
+      },
+      render(args, value) {
+        return [{ type: 'text', text: `预计消耗 ${value.points} 积分 · ${value.model} · ${value.ratio} · ${value.resolution}${value.duration ? ` · ${value.duration}s` : ''}${value.count ? ` · ${value.count}张` : ''}` }];
+      },
+    },
+    async execute(args, exec) {
+      return estimateCost(ctx, args, exec && exec.signal);
     },
   });
 
@@ -991,6 +1265,36 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
       return videoFrames(ctx, args, exec && exec.signal);
     },
   });
+
+  ctx.inject(['webServer'], (scope) => scope.effect(() => scope.webServer.register({
+    kind: 'exact',
+    path: '/dsh-laimao/tasks',
+    resource: async (request) => {
+      if (request.method !== 'GET') {
+        return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET' } });
+      }
+      const url = new URL(request.url);
+      const type = url.searchParams.get('type') || '';
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+      const tasks = loadLocalTasks()
+        .filter((task) => !type || task.type === type)
+        .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')))
+        .slice(0, limit)
+        .map((task) => ({
+          taskId: String(task.taskId || ''),
+          type: task.type || '',
+          status: task.status || '',
+          url: task.url || '',
+          prompt: task.prompt || '',
+          modelName: task.modelName || '',
+          createdAt: task.createdAt || '',
+          error: task.error || '',
+        }));
+      return new Response(JSON.stringify({ tasks }), {
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    },
+  })));
 
   return () => { for (const dispose of disposers) dispose(); };
 }));

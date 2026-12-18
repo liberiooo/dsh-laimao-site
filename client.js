@@ -2321,7 +2321,7 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
-    const PLUGIN_VERSION = '0.7.14';
+    const PLUGIN_VERSION = '0.7.15';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
@@ -2642,7 +2642,14 @@ var qrcode = function() {
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 .li-quick-link:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
-.li-tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.li-tool-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.li-task-list { display: flex; flex-direction: column; gap: 8px; }
+.li-task-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+.li-task-status { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+.li-task-model { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.li-task-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-primary); }
+.li-task-link { flex: none; font-size: 12px; color: var(--dsw-alias-brand-primary); text-decoration: none; }
+.li-task-empty { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .li-tool-card {
   position: relative;
   display: flex;
@@ -3136,10 +3143,18 @@ var qrcode = function() {
       h('rect', { key: 'c', x: 3, y: 14, width: 7, height: 7, rx: 1.5 }),
       h('rect', { key: 'd', x: 14, y: 14, width: 7, height: 7, rx: 1.5 }),
     ]);
+    const ICON_REPLICA = h('svg', { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }, [
+      h('path', { key: 'a', d: 'M4 9V5h4' }),
+      h('path', { key: 'b', d: 'M4 5a8 8 0 0 1 14 3' }),
+      h('path', { key: 'c', d: 'M20 15v4h-4' }),
+      h('path', { key: 'd', d: 'M20 19a8 8 0 0 1-14-3' }),
+    ]);
+
     const TOOLS = [
       { key: 'image', title: 'AI 图片', desc: '商品图、海报、模特图', path: '/creation/ai-image', tone: 'blue', icon: ICON_IMAGE },
       { key: 'video', title: 'AI 视频', desc: '提示词 / 素材生成短视频', path: '/creation/ai-video', tone: 'pink', icon: ICON_VIDEO },
       { key: 'canvas', title: '无限画布', desc: '多节点编排与协作', path: '/creation/recent', tone: 'violet', icon: ICON_CANVAS },
+      { key: 'replica', title: '爆款复刻', desc: '丢视频 → 拆变量 → 确认生成', skill: '/limao-replica', tone: 'amber', icon: ICON_REPLICA },
     ];
 
     const AGENT_TOOLS = [
@@ -3160,6 +3175,12 @@ var qrcode = function() {
         desc: '查询账号昵称和积分余额。',
         params: '无',
         example: '我还有多少积分',
+      },
+      {
+        name: 'limao_estimate',
+        desc: '预估生成要消耗多少积分；生成前先调用。',
+        params: 'type、model、ratio、resolution、duration、count、quality、refs',
+        example: '用这个模型生成 5 秒视频要多少积分',
       },
       {
         name: 'limao_models',
@@ -3270,8 +3291,29 @@ var qrcode = function() {
         const [qrReload, setQrReload] = useState(0);
         const [manualToken, setManualToken] = useState('');
         const [manualSaving, setManualSaving] = useState(false);
+        const [localTasks, setLocalTasks] = useState([]);
                         
         const moreAbort = useRef(null);
+
+        useEffect(() => {
+          let alive = true;
+          const loadTasks = async () => {
+            try {
+              const response = await fetch('/dsh-laimao/tasks?limit=20', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+              if (!response.ok) return;
+              const payload = await response.json();
+              if (alive) setLocalTasks(Array.isArray(payload.tasks) ? payload.tasks : []);
+            } catch (error) {
+              /* local task feed is optional */
+            }
+          };
+          loadTasks();
+          const timer = setInterval(loadTasks, 5000);
+          return () => {
+            alive = false;
+            clearInterval(timer);
+          };
+        }, []);
 
         useEffect(() => {
           const controller = new AbortController();
@@ -3780,14 +3822,14 @@ var qrcode = function() {
         const creationTools = h('section', { className: 'li-section', key: 'create' }, [
           h('div', { className: 'li-section-head', key: 'head' }, h('div', null, [
             h('h2', { key: 'title' }, '开始创作'),
-            h('p', { className: 'li-section-sub', key: 'sub' }, '在整站里打开对应工具'),
+            h('p', { className: 'li-section-sub', key: 'sub' }, '图片 / 视频 / 画布在整站打开；爆款复刻在对话里启动'),
           ])),
           h('div', { className: 'li-tool-grid', key: 'grid' },
             TOOLS.map((tool) => h('button', {
               key: tool.key,
               type: 'button',
               className: `li-tool-card li-tool-${tool.tone}`,
-              onClick: () => openFeature(tool.path),
+              onClick: () => (tool.skill ? openSkill(tool.skill) : openFeature(tool.path)),
             }, [
               h('span', { key: 'icon', className: 'li-tool-icon' }, tool.icon),
               h('span', { key: 'title', className: 'li-tool-title' }, tool.title),
@@ -3842,6 +3884,24 @@ var qrcode = function() {
             ])
           : null;
 
+        const recentTasks = h('section', { className: 'li-section', key: 'tasks' }, [
+          h('div', { className: 'li-section-head', key: 'head' }, h('div', null, [
+            h('h2', { key: 'title' }, '最近任务'),
+            h('p', { className: 'li-section-sub', key: 'sub' }, '插件提交的生成任务，最多 20 条'),
+          ])),
+          localTasks.length
+            ? h('div', { className: 'li-task-list', key: 'list' }, localTasks.map((task) => h('div', {
+                key: task.taskId || `${task.createdAt || ''}-${task.prompt || ''}`,
+                className: 'li-task-row',
+              }, [
+                h('span', { key: 'status', className: 'li-task-status' }, task.status === 'succeeded' ? '完成' : task.status === 'failed' ? '失败' : task.status === 'expired' ? '过期' : '生成中'),
+                h('span', { key: 'model', className: 'li-task-model' }, task.modelName || task.type || ''),
+                h('span', { key: 'prompt', className: 'li-task-prompt', title: task.prompt || '' }, task.prompt || ''),
+                task.url ? h('a', { key: 'url', className: 'li-task-link', href: task.url, target: '_blank', rel: 'noopener noreferrer' }, '打开') : null,
+              ])))
+            : h('p', { className: 'li-task-empty', key: 'empty' }, '还没有任务；生成图片或视频后会出现在这里。'),
+        ]);
+
         const toolsView = h('div', { className: 'li-tools-page' }, [
           updateBanner,
           accountStrip,
@@ -3858,6 +3918,7 @@ var qrcode = function() {
             ]),
           ]),
           creationTools,
+          recentTasks,
           agentTools,
           h('p', { key: 'hint', className: 'li-login-hint' }, '在对话里直接说「生成一张…」或「生成一条…视频」，助手会调用对应工具；结果以工具卡片返回，taskId 可在卡片里查看。'),
           h('button', {
@@ -3930,6 +3991,21 @@ var qrcode = function() {
             ctx.sidebarRight.openTab('browser', { params: { url } });
           } catch (error) {
             window.open(url, '_blank', 'noopener,noreferrer');
+          }
+        };
+
+        const openSkill = (command) => {
+          const ui = ctx.get('uiWorkspace');
+          if (ui && typeof ui.startSession === 'function') {
+            ui.startSession(undefined, { prompt: command, whenDraftExists: 'append' });
+            return;
+          }
+          const layout = ctx.get('layout');
+          if (layout && typeof layout.selectPanel === 'function') layout.selectPanel('conversation');
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(command);
+          } catch (error) {
+            /* clipboard is optional */
           }
         };
 
