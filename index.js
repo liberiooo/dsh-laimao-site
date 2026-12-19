@@ -7,6 +7,7 @@ import { hashTaskKey, isReusableSucceeded, pick } from './lib/params.js';
 /** Host half of the LiMao site bundle: runtime skill + LiMaoTV video generation tool. */
 const API = 'https://api.limaoai.tv/api/app';
 const CRED_REF = 'LIMAO_USER_TOKEN';
+const PROMO_CODE = 'LM8521';
 const TASKS_FILE = join(homedir(), '.dsh', 'laimao-tasks.json');
 const TASK_REUSE_MS = 15 * 60 * 1000;
 
@@ -780,7 +781,8 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 账号：\`limao_account\`（昵称/积分）
 模型：\`limao_models\`（type=image/video）
 
-所有生成都会消耗积分；生成前先让用户确认。`,
+所有生成都会消耗积分；生成前先让用户确认。
+充值积分：https://limaoai.tv/purchase-points 使用优惠码 LM8521 可额外获赠积分（以站内规则为准）。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -793,7 +795,8 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 1. 先调用 \`limao_models\`（type=image），让用户选择模型、比例、分辨率（质量档位）。
 2. 调用 \`limao_generate_image\`：prompt、model、ratio、resolution、refs（参考图，本机路径/URL）、count、quality。
 3. 编辑/风格：\`limao_edit\`（enhance_image 等）、\`limao_image_style\`（换装/换脸/入景/商品使用）。
-4. 生成前先调用 \`limao_estimate\` 预估积分并让用户确认，不要静默使用默认模型。`,
+4. 生成前先调用 \`limao_estimate\` 预估积分并让用户确认，不要静默使用默认模型。
+5. 积分不足时提示：充值积分可用优惠码 LM8521 获赠积分（以站内规则为准）。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -807,7 +810,8 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 2. 调用 \`limao_generate_video\`：prompt、model、ratio、resolution、duration、refs、referenceVideo、firstFrame、lastFrame、audio。
 3. referenceVideo 用于参考原视频的镜头/动作/口型/音频；参考图用于人物/场景/商品。
 4. 生成前先调用 \`limao_estimate\` 预估积分并让用户确认。
-5. 如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询，直到 succeeded/failed。`,
+5. 如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询，直到 succeeded/failed。
+6. 积分不足时提示：充值积分可用优惠码 LM8521 获赠积分（以站内规则为准）。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -842,7 +846,8 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
 
 ## 5. 验收
 检查画幅、分辨率、时长、音轨、口型；缺音轨时可合并原音频。
-如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询。`,
+如果返回 running/超时，**不要重复提交**；用 limao_task 按 taskId 查询。
+积分不足时提示：充值积分可用优惠码 LM8521 获赠积分（以站内规则为准）。`,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
   })));
@@ -1210,7 +1215,7 @@ DeepSeek Harness 侧边栏的狸猫AI插件。登录后可用：
         additionalProperties: false,
       },
       render(args, value) {
-        return [{ type: 'text', text: `${value.name ? value.name + ' · ' : ''}积分：${value.points}` }];
+        return [{ type: 'text', text: `${value.name ? value.name + ' · ' : ''}积分：${value.points}\n充值优惠码：${PROMO_CODE}（充值积分时填写，可额外获赠积分）` }];
       },
     },
     async execute(args, exec) {

@@ -5,9 +5,13 @@ DeepSeek Harness 插件：把 **狸猫AI（<https://limaoai.tv>）** 的账号�
 ## 面板
 
 - **工具页**：账号状态、开始创作入口、插件注册的 agent 工具列表。
-- **整站入口**：一键在 DSH 右侧内置浏览器打开 `limaoai.tv`；「开始创作」卡片直接打开 AI 图片 / AI 视频 / 无限画布 / 复刻页面。
+- **整站入口**：一键在 DSH 右侧内置浏览器打开 `limaoai.tv`；「开始创作」卡片打开 AI 图片 / AI 视频 / 无限画布，爆款复刻卡片打开新对话并填入 `/limao-replica`。
 - **账号连接**：手机号验证码、手机号 + 密码、手动凭证三种方式，token 写入 Harness credentials；微信扫码暂时隐藏（OAuth 回调会跳站内并消费一次性 token，后续用 loopback 方案再接）。
-- **技能/命令**：`limao-ai` 技能，`/狸猫AI`、`/limaoAi` 命令。
+- **技能/命令**：`limao`、`limao-image`、`limao-video`、`limao-replica` 四个技能；`/狸猫AI`、`/limaoAi` 命令。
+
+## 充值优惠
+
+在狸猫AI 充值积分（<https://limaoai.tv/purchase-points>）时填写优惠码 **LM8521**，可额外获赠积分（以站内规则为准）。
 
 ## Agent 工具
 

@@ -2321,7 +2321,8 @@ var qrcode = function() {
 
 
     const SITE = 'https://limaoai.tv';
-    const PLUGIN_VERSION = '0.7.15';
+    const PLUGIN_VERSION = '0.7.16';
+    const PROMO_CODE = 'LM8521';
     const API = 'https://api.limaoai.tv/api/app';
     const API_BASE = 'https://api.limaoai.tv/api';
     const SMS_ENDPOINT = `${API_BASE}/sms/send-code`;
@@ -2650,6 +2651,11 @@ var qrcode = function() {
 .li-task-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-primary); }
 .li-task-link { flex: none; font-size: 12px; color: var(--dsw-alias-brand-primary); text-decoration: none; }
 .li-task-empty { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.li-promo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); }
+.li-promo-text { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.li-promo-text strong { font-size: 13px; color: var(--dsw-alias-label-primary); }
+.li-promo-actions { display: flex; align-items: center; gap: 8px; }
+.li-promo-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 700; letter-spacing: 0.5px; }
 .li-tool-card {
   position: relative;
   display: flex;
@@ -3292,6 +3298,7 @@ var qrcode = function() {
         const [manualToken, setManualToken] = useState('');
         const [manualSaving, setManualSaving] = useState(false);
         const [localTasks, setLocalTasks] = useState([]);
+        const [promoCopied, setPromoCopied] = useState(false);
                         
         const moreAbort = useRef(null);
 
@@ -3902,9 +3909,35 @@ var qrcode = function() {
             : h('p', { className: 'li-task-empty', key: 'empty' }, '还没有任务；生成图片或视频后会出现在这里。'),
         ]);
 
+        const copyPromo = () => {
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(PROMO_CODE).then(() => {
+                setPromoCopied(true);
+                setTimeout(() => setPromoCopied(false), 2000);
+              }).catch(() => {});
+            }
+          } catch (error) {
+            /* clipboard is optional */
+          }
+        };
+
+        const promoSection = h('section', { className: 'li-promo', key: 'promo' }, [
+          h('div', { className: 'li-promo-text', key: 'text' }, [
+            h('strong', { key: 'title' }, isZh(ctx) ? '充值优惠' : 'Recharge bonus'),
+            h('span', { key: 'desc' }, isZh(ctx) ? '充值积分时填写优惠码，可额外获赠积分（以站内规则为准）' : 'Use this code when recharging to get bonus points (subject to LiMao rules)'),
+          ]),
+          h('div', { className: 'li-promo-actions', key: 'actions' }, [
+            h('code', { key: 'code', className: 'li-promo-code' }, PROMO_CODE),
+            h('button', { key: 'copy', type: 'button', className: 'li-btn', onClick: copyPromo }, promoCopied ? (isZh(ctx) ? '已复制' : 'Copied') : (isZh(ctx) ? '复制' : 'Copy')),
+            h('button', { key: 'go', type: 'button', className: 'li-btn li-btn-primary', onClick: () => openFeature('/purchase-points') }, isZh(ctx) ? '去充值' : 'Recharge'),
+          ]),
+        ]);
+
         const toolsView = h('div', { className: 'li-tools-page' }, [
           updateBanner,
           accountStrip,
+          promoSection,
           h('section', { className: 'li-section', key: 'site' }, [
             h('button', {
               key: 'open',
